@@ -2,7 +2,7 @@
 """Fetch article URLs as clean content and build Kindle-ready EPUB files.
 
 Usage:
-  python3 -I url2epub.py <input_file_or_url> [--bundle] [--no-images] [--out DIR]
+  python3 -I url2epub.py <input_file_or_url> [--bundle] [--no-images] [--no-cover] [--out DIR]
 
 Fetch order per URL (first one that returns real content wins):
   1. Substack JSON API   (only for Substack posts; fastest, cleanest, has metadata)
@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from datetime import datetime
 from urllib.parse import urlparse, urlunparse
 
@@ -158,52 +159,90 @@ def fetch(url):
     return None, "; ".join(reasons) or "all fetchers failed (paywall / login / blocked?)"
 
 
-# ---------- EPUB ----------
+# ---------- normalize to clean markdown ----------
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CSS = os.path.join(HERE, "kindle.css")
+MD_OUT = "markdown-raw_html-native_divs-native_spans-link_attributes-bracketed_spans-fenced_divs-header_attributes"
+
 
 def kindle_images(text):
     # Kindle rejects WebP inside EPUB; ask Substack's CDN for JPEG instead.
     return re.sub(r"(substackcdn\.com/image/fetch/[^/\s)\"']*?)f_(?:webp|auto)", r"\1f_jpg", text)
 
 
-def strip_images(art):
+def md_escape(s):
+    return re.sub(r"([\\`*_\[\]#<>])", r"\\\1", s)
+
+
+def to_markdown(art):
+    """Return clean markdown body for an article (no site chrome, no raw HTML, no attributes)."""
+    body = art["body"]
     if art["fmt"] == "html":
-        art["body"] = re.sub(r"<img[^>]*>", "", art["body"])
-    else:
-        art["body"] = re.sub(r"\[?!\[[^\]]*\]\([^)]*\)(\]\([^)]*\))?", "", art["body"])
-
-
-def to_html_fragment(art, url):
-    body = kindle_images(art["body"])
-    if art["fmt"] == "markdown":
-        r = subprocess.run(["pandoc", "-f", "markdown", "-t", "html"], input=body.encode(),
-                           capture_output=True, check=True)
+        body = re.sub(r'\s(?:srcset|sizes|data-[\w-]+)="[^"]*"', "", body)
+        r = subprocess.run(["pandoc", "-f", "html", "-t", MD_OUT, "--wrap=none"],
+                           input=body.encode(), capture_output=True, check=True)
         body = r.stdout.decode()
-    head = f'<p><small>{art["author"]} · {art["date"]} · <a href="{url}">nguồn</a></small></p>'
-    return head + "\n" + body
+    body = kindle_images(body)
+    body = re.sub(r"\[(!\[[^\]]*\]\([^)]*\))\]\([^)]*\)", r"\1", body)  # unwrap linked images
+    body = re.sub(r"(?<!!)\[\s*\]\([^)]*\)", "", body)                  # empty links
+    body = re.sub(r"\{[#.][^}\n]*\}", "", body)                          # leftover {.class} attrs
+    # drop a leading H1 that repeats the title (defuddle/jina often include it)
+    lines = body.lstrip().splitlines()
+    if lines and lines[0].startswith("# ") and lines[0][2:].strip().lower() == art["title"].strip().lower():
+        lines = lines[1:]
+    # demote headings so only the article title is H1 (one chapter per article)
+    out, fence = [], False
+    for ln in lines:
+        if ln.startswith("```"):
+            fence = not fence
+        out.append("#" + ln if not fence and re.match(r"#{1,5} ", ln) else ln)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
-def build_epub(parts, title, author, out_file, lang="vi"):
-    """parts: list of (chapter_title, html_fragment)."""
+def first_image(md):
+    m = re.search(r"!\[[^\]]*\]\(([^)\s]+)", md)
+    return m.group(1) if m else ""
+
+
+def strip_images(md):
+    return re.sub(r"!\[[^\]]*\]\([^)]*\)", "", md)
+
+
+def chapter_md(art, url, md):
+    meta = " · ".join(x for x in (art.get("author"), art.get("date")) if x)
+    link = f'<a href="{url}">{urlparse(url).netloc}</a>'
+    return f"# {md_escape(art['title'])}\n\n<p class=\"meta\">{meta + ' · ' if meta else ''}{link}</p>\n\n{md}\n"
+
+
+# ---------- EPUB ----------
+
+def build_epub(chapters, title, author, out_file, cover_img="", cover_sub="", lang="vi"):
+    """chapters: list of markdown strings (each starting with '# title')."""
     with tempfile.TemporaryDirectory() as tmp:
-        files = []
-        for i, (ct, frag) in enumerate(parts):
-            p = os.path.join(tmp, f"{i:02d}.html")
-            with open(p, "w", encoding="utf-8") as f:
-                safe = ct.replace("<", "&lt;")
-                f.write(f"<html><head><title>{safe}</title></head><body>"
-                        f"<h1>{safe}</h1>\n{frag}</body></html>")
-            files.append(p)
-        cmd = ["pandoc", *files, "-f", "html", "-o", out_file, "--resource-path", tmp,
-               "--metadata", f"title={title}", "--metadata", f"lang={lang}",
-               "--split-level=1"]
+        src = os.path.join(tmp, "book.md")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("\n\n".join(chapters))
+        cmd = ["pandoc", src, "-f", "markdown", "-o", out_file, "--css", CSS,
+               "--epub-title-page=false", "--split-level=1",
+               "--metadata", f"title={title}", "--metadata", f"lang={lang}"]
         if author:
             cmd += ["--metadata", f"author={author}"]
+        try:
+            sys.path.insert(0, HERE)
+            from make_cover import make_cover
+            cover = make_cover(title, cover_sub, cover_img, os.path.join(tmp, "cover.jpg"))
+            cmd += ["--epub-cover-image", cover]
+        except Exception as e:  # noqa: BLE001  (Pillow missing etc. -> no cover, still build)
+            print(f"WARN cover skipped: {e}", file=sys.stderr)
         r = subprocess.run(cmd, capture_output=True, timeout=300)
-        return r.returncode == 0 and os.path.getsize(out_file) > 0, r.stderr.decode()[-500:]
+        ok = r.returncode == 0 and os.path.exists(out_file) and os.path.getsize(out_file) > 0
+        return ok, r.stderr.decode()[-500:]
 
 
 def slugify(s, n=60):
-    s = re.sub(r"[^A-Za-z0-9]+", "-", s.split("//", 1)[-1]).strip("-")
+    s = unicodedata.normalize("NFKD", s.replace("đ", "d").replace("Đ", "D"))
+    s = re.sub(r"[^A-Za-z0-9]+", "-", s.encode("ascii", "ignore").decode()).strip("-")
     return s[:n].rstrip("-") or "article"
 
 
@@ -214,6 +253,7 @@ def main():
         sys.exit(1)
     bundle = "--bundle" in args
     no_images = "--no-images" in args
+    no_cover = "--no-cover" in args
     out_base = os.environ.get("KINDLE_OUT_DIR", os.path.expanduser("~/kindle-out"))
     if "--out" in args:
         out_base = args[args.index("--out") + 1]
@@ -236,37 +276,36 @@ def main():
     os.makedirs(out, exist_ok=True)
     print("OUTPUT_DIR", out, flush=True)
 
-    fetched = []
+    items = []  # (url, art, markdown)
     for u in urls:
         art, err = fetch(u)
         if not art:
             print(f"FAIL {u} | {err}", flush=True)
             continue
-        if no_images:
-            strip_images(art)
-        fetched.append((u, art))
+        md = to_markdown(art)
+        items.append((u, art, strip_images(md) if no_images else md))
 
-    def make(parts, title, author, path, label):
-        ok, err = build_epub(parts, title, author, path)
-        if not ok and not no_images:  # an image download probably broke pandoc; retry text-only
-            for _, a in label:
-                strip_images(a)
-            parts = [(a["title"], to_html_fragment(a, uu)) for uu, a in label]
-            ok, err = build_epub(parts, title, author, path)
+    def make(group, title, author, path, cover_sub):
+        img = "" if no_cover else first_image(group[0][2])
+        chapters = [chapter_md(a, u, md) for u, a, md in group]
+        ok, err = build_epub(chapters, title, author, path, img, cover_sub)
+        if not ok and not no_images:  # a broken image download usually breaks pandoc; retry text-only
+            chapters = [chapter_md(a, u, strip_images(md)) for u, a, md in group]
+            ok, err = build_epub(chapters, title, author, path, img, cover_sub)
         return ok, err
 
-    if bundle and fetched:
+    if bundle and items:
         day = datetime.now().strftime("%Y-%m-%d")
         path = os.path.join(out, f"Kindle-digest-{day}.epub")
-        parts = [(a["title"], to_html_fragment(a, u)) for u, a in fetched]
-        ok, err = make(parts, f"Kindle digest {day}", "", path, fetched)
-        for u, a in fetched:
+        ok, err = make(items, f"Kindle digest {day}", "", path, f"{len(items)} bài · {day}")
+        for u, a, _ in items:
             print(f"OK {path} | {a['title']} | via {a['source']}" if ok else f"FAIL {u} | pandoc: {err}")
         return
 
-    for i, (u, a) in enumerate(fetched, 1):
-        path = os.path.join(out, f"{i:02d}-{slugify(u)}.epub")
-        ok, err = make([(a["title"], to_html_fragment(a, u))], a["title"], a["author"], path, [(u, a)])
+    for i, (u, a, md) in enumerate(items, 1):
+        path = os.path.join(out, f"{i:02d}-{slugify(a['title'])}.epub")
+        sub = " · ".join(x for x in (a.get("author"), urlparse(u).netloc) if x)
+        ok, err = make([(u, a, md)], a["title"], a["author"], path, sub)
         print(f"OK {path} | {a['title']} | via {a['source']}" if ok else f"FAIL {u} | pandoc: {err}",
               flush=True)
 

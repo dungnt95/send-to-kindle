@@ -5,12 +5,13 @@ description: Fetch article links as clean content, turn them into EPUB files and
 
 # Send links to Kindle
 
-Pipeline: **URL → clean content (API/markdown service) → EPUB (pandoc) → Gmail → Kindle.**
+Pipeline: **URL → clean content (API/markdown service) → clean markdown → EPUB (pandoc + cover) → Gmail → Kindle.**
 Amazon accepts EPUB by email and converts it automatically.
 
 ## Requirements
 
-- `python3`, `curl`, `pandoc` (`apt-get install pandoc` / `brew install pandoc`). No Node/Chromium needed.
+- `python3`, `curl`, `pandoc` ≥ 3.0 (`apt-get install pandoc` / `brew install pandoc`). No Node/Chromium needed.
+- `Pillow` (`pip install pillow`) for the generated cover; without it the EPUB is built with no cover.
 - Internet access to: the article site, `defuddle.md`, `r.jina.ai`, `markdown.new`.
 - A Gmail tool that can attach files (the Gmail MCP `send_message` supports file references).
 - One-time on Amazon: Manage Your Content and Devices → Preferences → Personal Document
@@ -29,6 +30,7 @@ Amazon accepts EPUB by email and converts it automatically.
    python3 -I scripts/url2epub.py "<pasted text with links>"           # one EPUB per link
    python3 -I scripts/url2epub.py /path/links.txt --bundle             # one digest EPUB
    python3 -I scripts/url2epub.py "<links>" --no-images                # text only, smaller
+   python3 -I scripts/url2epub.py "<links>" --no-cover                 # skip generated cover
    ```
 
    Use `--bundle` if the user asks for a single book, or pastes more than 15 links.
@@ -54,6 +56,15 @@ Amazon accepts EPUB by email and converts it automatically.
 
 4. **Report** briefly: what was sent (title + source used), what failed and why
    (paywall, login, blocked). Kindle usually receives it in 1-5 minutes.
+
+   What the script does to keep Kindle rendering clean:
+   - Converts every source to plain markdown first (drops site widgets, wrapper divs,
+     srcset/data-* attributes, inline SVG), converts WebP to JPEG.
+   - Uses `scripts/kindle.css` (no background/text colors, so sepia/dark mode has no
+     highlighted blocks) and turns off pandoc's title page (no duplicate title).
+   - Builds a 1600x2560 cover with `scripts/make_cover.py`: the article's first image on
+     top (wide images shown whole over a blurred fill) + title + author/site below.
+     Bundle covers use the digest title and the first article's image.
 
 ## Security rules
 
