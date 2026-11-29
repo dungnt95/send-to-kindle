@@ -34,7 +34,7 @@ Amazon accepts EPUB by email and converts it automatically.
    ```
 
    Use `--bundle` if the user asks for a single book, or pastes more than 15 links.
-   Output: `OUTPUT_DIR <dir>`, then per link `OK <file> | <title> | via <source>` or
+   Files are named after the article title (only characters invalid in filenames are removed). Output: `OUTPUT_DIR <dir>`, then per link `OK <file> | <title> | via <source>` or
    `FAIL <url> | <reason>`. Tracking params (`?r=`, `utm_*`) are stripped automatically.
 
    Fetch order (first one with ≥150 words wins):
@@ -46,7 +46,7 @@ Amazon accepts EPUB by email and converts it automatically.
 3. **Send** with Gmail `send_message`:
    - `to`: the KINDLE_EMAIL only. No cc/bcc.
    - `subject`: the article title (or `Kindle digest <date>`); `body`: short, e.g. "Sent by send-to-kindle".
-   - `attachments`: each `.epub` with `filename` = file name, `mimeType` =
+   - `attachments`: each `.epub` with `filename` = the file name exactly as written (keeps the Vietnamese title, e.g. `Bạn đang mắc kẹt vì bạn từ chối trưởng thành. (bài rất nặng).epub`), `mimeType` =
      `application/epub+zip`, `content` = file reference `sha256:<sha256sum>:<absolute path>`
      (compute with `sha256sum <file>`).
    - Max 25 MB per email; split into several emails if needed.

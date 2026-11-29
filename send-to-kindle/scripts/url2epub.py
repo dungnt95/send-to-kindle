@@ -240,10 +240,19 @@ def build_epub(chapters, title, author, out_file, cover_img="", cover_sub="", la
         return ok, r.stderr.decode()[-500:]
 
 
-def slugify(s, n=60):
-    s = unicodedata.normalize("NFKD", s.replace("đ", "d").replace("Đ", "D"))
-    s = re.sub(r"[^A-Za-z0-9]+", "-", s.encode("ascii", "ignore").decode()).strip("-")
-    return s[:n].rstrip("-") or "article"
+def safe_filename(title, out_dir, max_bytes=180):
+    """Keep the title as-is (Vietnamese, spaces, punctuation); drop only characters
+    that are invalid in filenames on Windows/macOS/Linux; add ' (2)' if it already exists."""
+    name = unicodedata.normalize("NFC", title)
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", name)
+    name = re.sub(r"\s+", " ", name).strip().rstrip(". ") or "article"
+    while len(name.encode("utf-8")) > max_bytes:
+        name = name[:-1]
+    name = name.rstrip(". ")
+    path, k = os.path.join(out_dir, name + ".epub"), 2
+    while os.path.exists(path):
+        path, k = os.path.join(out_dir, f"{name} ({k}).epub"), k + 1
+    return path
 
 
 def main():
@@ -296,14 +305,14 @@ def main():
 
     if bundle and items:
         day = datetime.now().strftime("%Y-%m-%d")
-        path = os.path.join(out, f"Kindle-digest-{day}.epub")
+        path = safe_filename(f"Kindle digest {day}", out)
         ok, err = make(items, f"Kindle digest {day}", "", path, f"{len(items)} bài · {day}")
         for u, a, _ in items:
             print(f"OK {path} | {a['title']} | via {a['source']}" if ok else f"FAIL {u} | pandoc: {err}")
         return
 
     for i, (u, a, md) in enumerate(items, 1):
-        path = os.path.join(out, f"{i:02d}-{slugify(a['title'])}.epub")
+        path = safe_filename(a["title"], out)
         sub = " · ".join(x for x in (a.get("author"), urlparse(u).netloc) if x)
         ok, err = make([(u, a, md)], a["title"], a["author"], path, sub)
         print(f"OK {path} | {a['title']} | via {a['source']}" if ok else f"FAIL {u} | pandoc: {err}",
