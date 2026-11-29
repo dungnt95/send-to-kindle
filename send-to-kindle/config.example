@@ -1,0 +1,3 @@
+# Copy this file to "config" and fill in your Send-to-Kindle address.
+# Find it at Amazon → Manage Your Content and Devices → Preferences → Personal Document Settings.
+KINDLE_EMAIL=your-name_abc123@kindle.com
