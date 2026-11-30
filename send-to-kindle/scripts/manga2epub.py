@@ -9,7 +9,7 @@ Usage:
 Features:
   - Supports CBZ/ZIP natively via zipfile, and CBR via unrar / 7z / bsdtar.
   - Natural-sorts chapters and pages (page_2.jpg before page_10.jpg).
-  - Auto-trims white margins, converts to e-ink grayscale (unless --color), and resizes
+  - Pages are processed in parallel. Auto-trims white margins, converts to e-ink grayscale (unless --color), and resizes
     to Kindle screen resolution (default 1264x1680 for Paperwhite 11/12).
   - Builds valid EPUB 3 Fixed-Layout (RTL by default for manga; pass --ltr for comics).
   - Auto-splits into multiple volumes under --max-mb (default 20 MB) to fit Gmail's 25 MB limit.
@@ -20,6 +20,7 @@ Prints:
   FAIL <input> | <reason>
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import html
 import io
 import os
@@ -289,12 +290,8 @@ def main():
             print(f"FAIL {args.source} | no supported images found inside archive", flush=True)
             sys.exit(1)
 
-        max_bytes = int(args.max_mb * 1024 * 1024)
-        volumes = []
-        cur_pages = []
-        cur_size = 0
-
-        for rel, full in img_list:
+        def process(item):
+            rel, full = item
             try:
                 jpg_bytes, w, h = optimize_page(
                     full, args.width, args.height,
@@ -302,14 +299,20 @@ def main():
                 )
             except Exception as e:  # noqa: BLE001
                 print(f"WARN skipped unreadable image {rel}: {e}", file=sys.stderr)
-                continue
-            chapter = os.path.dirname(rel).replace("\\", "/")
-            if cur_pages and (cur_size + len(jpg_bytes) > max_bytes):
+                return None
+            return os.path.dirname(rel).replace("\\", "/"), jpg_bytes, w, h
+
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+            processed = [p for p in pool.map(process, img_list) if p]  # map keeps page order
+
+        max_bytes = int(args.max_mb * 1024 * 1024)
+        volumes, cur_pages, cur_size = [], [], 0
+        for page in processed:
+            if cur_pages and (cur_size + len(page[1]) > max_bytes):
                 volumes.append(cur_pages)
-                cur_pages = []
-                cur_size = 0
-            cur_pages.append((chapter, jpg_bytes, w, h))
-            cur_size += len(jpg_bytes)
+                cur_pages, cur_size = [], 0
+            cur_pages.append(page)
+            cur_size += len(page[1])
 
         if cur_pages:
             volumes.append(cur_pages)
