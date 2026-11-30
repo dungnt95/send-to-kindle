@@ -1,11 +1,11 @@
 ---
 name: send-to-kindle
-description: Send web articles, document files (PDF, DOCX, MD, TXT, HTML, EPUB) and manga/comic archives (CBZ, CBR, ZIP or a folder of images) to the user's Kindle by email. Converts them into clean Kindle-ready EPUB/PDF files (with covers, no highlight artifacts, auto-split under 20 MB) and sends them with the agent's Gmail tool. Use whenever the user asks to send links, files or manga to Kindle ("gửi lên Kindle", "gửi kindle", "send to Kindle", "đọc trên Kindle", "gửi manga lên Kindle", "gửi file lên Kindle").
+description: Send web articles, document files (PDF, DOCX, MD, TXT, HTML, EPUB) and manga/comic archives (CBZ, CBR, ZIP or a folder of images) to the user's Kindle by email. Converts them into clean Kindle-ready EPUB/PDF files (with covers, no highlight artifacts, auto-split under 20 MB) and sends them with the agent's email tool (Gmail, Outlook, etc.). Use whenever the user asks to send links, files or manga to Kindle ("gửi lên Kindle", "gửi kindle", "send to Kindle", "đọc trên Kindle", "gửi manga lên Kindle", "gửi file lên Kindle").
 ---
 
 # Send to Kindle
 
-Pipeline: **input → clean content → EPUB/PDF (local scripts) → Gmail with attachment → Kindle.**
+Pipeline: **input → clean content → EPUB/PDF (local scripts) → email with attachment → Kindle.**
 
 | Input | Script | Output |
 |---|---|---|
@@ -23,8 +23,8 @@ workaround: tell the user exactly what is missing, using the messages below.
    "I can't run this skill here because I can't execute commands. Use an agent that
    can run commands (for example Claude Code, or a chat app with code execution turned on)."
 2. **The environment is ready.** Run `python3 -I scripts/check_env.py`.
-   - `FAIL pandoc` → install it (`apt-get install -y pandoc`, `brew install pandoc`) if you
-     are allowed to, otherwise ask the user.
+   - `FAIL python-libs` → run the `pip install ...` it prints (no apt or pandoc needed;
+     pandoc is optional and only improves DOCX/HTML conversion).
    - `FAIL internet` → web links cannot be fetched. Tell the user the sandbox has no
      internet access, and point them to the steps for their app in the README section
      "Turn on internet access for your agent" (Claude app: Settings → Capabilities →
@@ -35,14 +35,14 @@ workaround: tell the user exactly what is missing, using the messages below.
      for remote computer). Or they can upload the article as a file. Files and manga
      still work offline.
    - `WARN` lines only disable optional features (covers, CBR, PDF splitting); continue.
-3. **You have a Gmail tool that can send attachments** (e.g. a Gmail MCP/connector
-   `send_message` with an `attachments` field). If there is no email tool, or it cannot
+3. **You have an email tool that can send attachments** (e.g. a Gmail or Outlook
+   connector, plugin or MCP whose send function takes attachments). If there is no email tool, or it cannot
    attach files: build the files anyway, give the user their paths, and tell them to
-   connect Gmail to the agent, or send the files themselves (email to their Kindle
+   connect their email to the agent, or send the files themselves (email to their Kindle
    address, or upload at amazon.com/sendtokindle).
 4. **The Kindle address is known** (see step 1 of the workflow).
 5. **Amazon accepts mail from the sender.** You cannot check this. On the first send,
-   always remind the user that their Gmail address must be on Amazon's
+   always remind the user that their sending email address must be on Amazon's
    *Approved Personal Document E-mail List*.
 
 ## Workflow
@@ -100,14 +100,16 @@ All scripts print `OUTPUT_DIR <dir>`, then `OK <file> | <title> | via <method>` 
 
 ### 3. Send
 
-With the Gmail tool's send function:
+With the email tool's send function. Once the Kindle address is configured, send right
+away without asking for confirmation in chat (the recipient can only ever be the Kindle
+address; the platform may still show its own confirm button):
 
 - `to`: the Kindle address only. No cc/bcc.
 - `subject`: the title (or `Kindle digest YYYY-MM-DD`); `body`: `Sent by send-to-kindle`.
 - `attachments`: every `OK` file from this run, with
   - `filename`: the file's exact basename,
   - `mimeType`: `application/epub+zip` (.epub) or `application/pdf` (.pdf),
-  - `content`: whatever local-file form your Gmail tool accepts — e.g. a file reference
+  - `content`: whatever local-file form your email tool accepts — e.g. a file reference
     `sha256:<sha256sum>:<absolute path>`, a `file://<absolute path>` URI, or base64 of the file.
 - Max 25 MB per email. Send each split part in its own email.
 
@@ -131,6 +133,6 @@ login, blocked, scanned PDF…). Kindle usually receives documents in 1–5 minu
 - **Nothing arrives on Kindle** → sender not on Amazon's approved list, or Amazon sent a
   "verify this request" email to the sender's inbox (the user must click it).
 - **All fetchers `FAIL … too short`** → paywall, login wall or blocked site.
-- **Gmail 25 MB limit** → keep `--max-mb 20` (default). For one huge file the user won't
+- **Email size limit** (Gmail allows 25 MB; other providers may allow less) → keep `--max-mb 20` (default). For one huge file the user won't
   split, they can upload it at amazon.com/sendtokindle (up to 200 MB).
 - **`.cbr`** needs `unrar`, `7z` (`p7zip-full`) or `bsdtar`.

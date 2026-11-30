@@ -10,8 +10,8 @@ Behavior by format:
            to extract text into a reflowable Kindle EPUB with resizable fonts.
            If a PDF exceeds --max-mb (default 20 MB for Gmail), splits it into parts.
   - .docx, .md, .markdown, .txt, .html, .htm: converted into a clean Kindle EPUB with
-           kindle.css and a generated 1600x2560 cover (uses pandoc if available, else
-           pure-Python fallback via ebooklib / python-docx).
+           kindle.css and a generated 1600x2560 cover. Uses pandoc if it is installed
+           (2.x or 3.x), otherwise pure Python (ebooklib, markdown, python-docx).
 
 Prints:
   OUTPUT_DIR <dir>
@@ -60,8 +60,15 @@ def build_cover(title, subtitle, tmp_dir, no_cover=False):
 
 
 def md_or_text_to_html(text, is_markdown=False, join_lines=False):
-    """Minimal clean HTML conversion. join_lines=True re-flows hard-wrapped text (PDF):
-    lines inside a paragraph are joined, words split by end-of-line hyphens are rejoined."""
+    """Clean HTML conversion without pandoc. Markdown uses the `markdown` package when
+    installed. join_lines=True re-flows hard-wrapped text (PDF): lines inside a paragraph
+    are joined, words split by end-of-line hyphens are rejoined."""
+    if is_markdown:
+        try:
+            import markdown as md_lib
+            return md_lib.markdown(text, extensions=["extra", "sane_lists"])
+        except ImportError:
+            pass
     text = text.replace("\r\n", "\n").replace("\f", "\n\n")
     blocks = re.split(r"\n\s*\n", text.strip())
     out = []
@@ -126,12 +133,24 @@ def build_epub_ebooklib(title, author, body_html, out_file, cover_path="", lang=
     return os.path.exists(out_file) and os.path.getsize(out_file) > 0
 
 
+def pandoc_major_version():
+    try:
+        out = subprocess.run(["pandoc", "--version"], capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"pandoc\S*\s+(\d+)\.", out)
+        return int(m.group(1)) if m else 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def build_epub_pandoc(src_path, src_fmt, title, author, out_file, cover_path="", lang="vi"):
     cmd = [
-        "pandoc", src_path, "-f", src_fmt, "-o", out_file,
-        "--css", CSS, "--epub-title-page=false", "--split-level=1",
+        "pandoc", src_path, "-f", src_fmt, "-o", out_file, "--css", CSS,
         "--metadata", f"title={title}", "--metadata", f"lang={lang}",
     ]
+    if pandoc_major_version() >= 3:
+        cmd += ["--epub-title-page=false", "--split-level=1"]
+    else:  # pandoc 2.x (e.g. Debian 12 apt package)
+        cmd += ["--epub-chapter-level=1"]
     if author:
         cmd += ["--metadata", f"author={author}"]
     if cover_path and os.path.exists(cover_path):

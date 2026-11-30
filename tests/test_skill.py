@@ -27,9 +27,14 @@ OFFLINE = os.environ.get("OFFLINE") == "1"
 EPUBCHECK = os.environ.get("EPUBCHECK_JAR", "")
 
 
-def run(script, *args):
+NO_PANDOC_ENV = dict(os.environ, PATH=os.pathsep.join(
+    d for d in os.environ.get("PATH", "").split(os.pathsep)
+    if not os.path.exists(os.path.join(d, "pandoc"))))
+
+
+def run(script, *args, env=None):
     r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, script), *args],
-                       capture_output=True, text=True, timeout=600)
+                       capture_output=True, text=True, timeout=600, env=env)
     ok = [l[3:].split(" | ")[0] for l in r.stdout.splitlines() if l.startswith("OK ")]
     fail = [l for l in r.stdout.splitlines() if l.startswith("FAIL ")]
     return r, ok, fail
@@ -38,6 +43,13 @@ def run(script, *args):
 def epub_files(path):
     with zipfile.ZipFile(path) as z:
         return z.namelist(), z
+
+
+def body_text(path):
+    """All chapter XHTML of an EPUB (skips nav and cover pages)."""
+    with zipfile.ZipFile(path) as z:
+        return "".join(z.read(n).decode("utf-8", "replace") for n in z.namelist()
+                       if n.endswith(".xhtml") and not re.search(r"nav|cover", n))
 
 
 def read_member(path, pattern):
@@ -147,45 +159,67 @@ class TestUrlOffline(Base):
     def test_helpers(self):
         import url2epub as u
         self.assertEqual(u.clean_url("https://a.substack.com/p/x?r=1&utm_medium=ios#c"), "https://a.substack.com/p/x")
-        self.assertIn("f_jpg", u.kindle_images("https://substackcdn.com/image/fetch/w_1,f_webp,q_auto/x"))
+        self.assertIn("f_jpg", u.kindle_image_url("https://substackcdn.com/image/fetch/w_1,f_webp,q_auto/x"))
         self.assertEqual(os.path.basename(u.safe_filename('A/B: c? "d"', self.tmp)), "A B c d.epub")
         name = "Bạn đang mắc kẹt vì bạn từ chối trưởng thành. (bài rất nặng)"
         self.assertEqual(os.path.basename(u.safe_filename(name, self.tmp)), name + ".epub")
+        self.assertNotIn("Google", u.UA)  # honest User-Agent, no crawler impersonation
 
-    def test_substack_html_is_normalized(self):
+    def test_substack_html_is_cleaned(self):
         import url2epub as u
-        html = ('<div class="captioned-image-container"><figure><a class="image-link" href="x">'
-                '<img src="https://substackcdn.com/image/fetch/f_webp/x.png" srcset="a 1w" data-attrs="{}"></a>'
-                '</figure></div><h3>Heading</h3><p>Hello <strong>world</strong></p>'
-                '<svg><path d="M0"/></svg>')
-        md = u.to_markdown({"fmt": "html", "body": html, "title": "T"})
-        self.assertNotIn("<", md)
-        self.assertNotIn("srcset", md)
-        self.assertIn("![](https://substackcdn.com/image/fetch/f_jpg/x.png)", md)
-        self.assertIn("#### Heading", md)  # demoted below the article H1
-        self.assertIn("**world**", md)
+        html = ('<div class="captioned-image-container"><figure><a class="image-link" href="x"><picture>'
+                '<source type="image/webp" srcset="https://substackcdn.com/a 1w">'
+                '<img src="https://substackcdn.com/image/fetch/f_webp/x.png" srcset="a 1w" data-attrs="{}">'
+                '</picture></a></figure></div><h3>Heading</h3><p>Hello <strong>world</strong>'
+                '<a href="#footnote-1">1</a></p><svg><path d="M0"/></svg><form>x</form>')
+        out, imgs = u.article_to_html({"fmt": "html", "body": html, "title": "T"}, "https://a.substack.com/p/x")
+        self.assertEqual(imgs, ["https://substackcdn.com/image/fetch/f_jpg/x.png"])
+        for bad in ("<svg", "<form", "<source", "<picture", "srcset", 'href="#'):
+            self.assertNotIn(bad, out)
+        self.assertIn("<strong>world</strong>", out)
 
-    def test_inpage_footnote_links_unwrapped(self):
+    def test_markdown_title_and_footnotes(self):
         import url2epub as u
-        md = u.to_markdown({"fmt": "markdown", "body": "Text[1](#f1n) and [site](https://x.com/#a)", "title": "T"})
-        self.assertEqual(md, "Text1 and [site](https://x.com/#a)")
+        art = {"fmt": "markdown", "title": "My Title",
+               "body": "# My Title\n\n## Part\n\nText[1](#f1n) and [site](https://x.com/#a)"}
+        out, _ = u.article_to_html(art, "https://x.com/p")
+        self.assertNotIn("My Title", out)          # duplicate title removed
+        self.assertIn("<h3>Part</h3>", out)        # headings demoted below the article H1
+        self.assertNotIn('href="#f1n"', out)       # in-page footnote link unwrapped
+        self.assertIn('href="https://x.com/#a"', out)
 
-    def test_duplicate_title_heading_removed(self):
+    def test_image_optimization(self):
         import url2epub as u
-        md = u.to_markdown({"fmt": "markdown", "body": "# My Title\n\nBody text", "title": "My Title"})
-        self.assertEqual(md, "Body text")
+        big = io.BytesIO()
+        Image.new("RGBA", (3000, 1500), (255, 0, 0, 128)).save(big, "PNG")
+        tiny = io.BytesIO()
+        Image.new("RGB", (1, 1)).save(tiny, "PNG")
+        fake = {"big": big.getvalue(), "tiny": tiny.getvalue(), "html": b"<html>not an image</html>" * 10}
+        orig = u.curl_bytes
+        u.curl_bytes = lambda url, timeout=15: fake[url]
+        try:
+            out = u.download_and_optimize_image("big")
+            with Image.open(io.BytesIO(out)) as im:
+                self.assertEqual((im.format, im.width), ("JPEG", 1200))
+            self.assertIsNone(u.download_and_optimize_image("tiny"))  # tracking pixel
+            self.assertIsNone(u.download_and_optimize_image("html"))  # not an image
+        finally:
+            u.curl_bytes = orig
 
     def test_build_epub_offline(self):
         import url2epub as u
         out = os.path.join(self.tmp, "x.epub")
-        art = {"title": "Tiêu đề thử", "author": "A", "date": "2025-01-01"}
-        ok, err = u.build_epub([u.chapter_md(art, "https://e.com/p", "Đoạn văn. " * 200)],
-                               art["title"], "A", out)
-        self.assertTrue(ok, err)
+        art = {"title": "Tiêu đề thử", "author": "A", "date": "2025-01-01", "fmt": "markdown",
+               "body": "Đoạn văn. " * 200}
+        html, imgs = u.article_to_html(art, "https://e.com/p")
+        self.assertTrue(u.build_epub([("https://e.com/p", art, html, imgs)], art["title"], "A", out))
         self.assertValidEpub(out)
         self.assertKindleClean(out)
-        self.assertIn("media/cover.jpg", " ".join(epub_files(out)[0]))
-        self.assertEqual(read_member(out, r"ch001\.xhtml").count("<h1"), 1)
+        self.assertIn("cover", " ".join(epub_files(out)[0]))
+        self.assertEqual(body_text(out).count("<h1"), 1)
+        opf = read_member(out, r"\.opf$")
+        first = re.search(r'<itemref idref="([^"]+)"', opf).group(1)
+        self.assertNotEqual(first, "nav")  # book opens on the article, not the TOC
 
 
 @unittest.skipIf(OFFLINE, "OFFLINE=1")
@@ -208,6 +242,16 @@ class TestUrlOnline(Base):
         self.assertEqual(fail, [], r.stdout)
         self.assertEqual(len(set(ok)), 1)
         self.assertValidEpub(ok[0])
+
+    def test_image_heavy_article_is_small_and_valid(self):
+        r, ok, fail = run("url2epub.py", "https://theconversation.com/yes-websites-really-are-starting-to-look-more-similar-136484",
+                          "--out", self.out)
+        self.assertEqual(fail, [], r.stdout + r.stderr)
+        self.assertValidEpub(ok[0])
+        self.assertLess(os.path.getsize(ok[0]), 5 * 1024 * 1024)
+        names, _ = epub_files(ok[0])
+        media = [n for n in names if re.search(r"\.(png|gif|webp|svg|shtml)$|/file\d+$", n)]
+        self.assertEqual(media, [], "only JPEG images should be embedded")
 
     def test_empty_page_fails_cleanly(self):
         r, ok, fail = run("url2epub.py", "https://example.com", "--out", self.out)
@@ -238,12 +282,12 @@ class TestFiles(Base):
         r, ok, fail = run("file2epub.py", p, "--author", "Tôi", "--out", self.out)
         self.assertEqual(fail, [], r.stdout + r.stderr)
         self.assertValidEpub(ok[0])
-        self.assertIn("Nội dung tiếng Việt", read_member(ok[0], r"ch001\.xhtml"))
+        self.assertIn("Nội dung tiếng Việt", body_text(ok[0]))
 
     def test_epub_passthrough(self):
-        import url2epub as u
-        src = os.path.join(self.tmp, "book.epub")
-        u.build_epub(["# A\n\ntext"], "A", "", src)
+        src = self.file("in.md", "# A\n\ntext " * 50)
+        r, built, _ = run("file2epub.py", src, "--out", self.tmp + "/pre")
+        src = built[0]
         r, ok, fail = run("file2epub.py", src, "--out", self.out)
         self.assertIn("via epub-direct", r.stdout)
         with open(src, "rb") as a, open(ok[0], "rb") as b:
@@ -259,7 +303,7 @@ class TestFiles(Base):
         r, ok, fail = run("file2epub.py", pdf, "--reflow", "--out", self.out + "2")
         self.assertEqual(fail, [], r.stdout + r.stderr)
         self.assertValidEpub(ok[0])
-        body = read_member(ok[0], r"ch001\.xhtml")
+        body = body_text(ok[0])
         self.assertNotIn("<br", body)  # text re-flowed, not one line per <br/>
         self.assertIn("paragraph", body)  # "para-\ngraph" rejoined
 
@@ -285,6 +329,31 @@ class TestFiles(Base):
         bad = self.file("x.xyz", "data")
         r, ok, fail = run("file2epub.py", bad, os.path.join(self.tmp, "nope.md"), "--out", self.out)
         self.assertEqual(len(fail), 2)
+
+
+class TestWithoutPandoc(Base):
+    """Same features with pandoc hidden from PATH (like a fresh Debian/Gemini VM)."""
+
+    def test_files_without_pandoc(self):
+        from docx import Document
+        d = Document()
+        d.add_heading("Chương 1", 1)
+        d.add_paragraph("Nội dung có dấu.")
+        docx = os.path.join(self.tmp, "Báo cáo.docx")
+        d.save(docx)
+        md = self.file("notes.md", "# Phần 1\n\nXin chào **Kindle**.\n\n- a\n- b\n")
+        r, ok, fail = run("file2epub.py", md, docx, "--out", self.out, env=NO_PANDOC_ENV)
+        self.assertEqual(fail, [], r.stdout + r.stderr)
+        self.assertIn("ebooklib", r.stdout)
+        for p in ok:
+            self.assertValidEpub(p)
+            self.assertKindleClean(p)
+        self.assertIn("<strong>Kindle</strong>", body_text(ok[0]))
+
+    def test_check_env_without_pandoc(self):
+        r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "check_env.py"), "--offline"],
+                           capture_output=True, text=True, env=NO_PANDOC_ENV)
+        self.assertNotIn("FAIL", r.stdout)
 
 
 class TestManga(Base):

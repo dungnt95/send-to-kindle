@@ -8,7 +8,7 @@ It handles:
 - Documents: PDF, Word (.docx), Markdown, plain text, HTML and EPUB.
 - Manga and comics as CBZ, CBR or ZIP files, or a folder of images. Pages are trimmed, turned grayscale for e-ink and read right-to-left by default.
 
-Every book gets a simple cover (title plus the article's first picture). Big files are split so each email stays under Gmail's size limit. Vietnamese titles and text work fine.
+Every book gets a simple cover (title plus the article's first picture). Big files are split so each email stays under the attachment size limit. Vietnamese titles and text work fine.
 
 ## Before you start: will this work with my AI?
 
@@ -18,8 +18,8 @@ This skill doesn't run inside a normal chat. Your AI agent needs four things. If
 |---|---|---|
 | is chat-only (it can talk but can't run programs or commands) | It can't build the e-book. It may try to paste the article into an email instead, and that's not what you want. | Use an agent that can run commands, such as Claude Code, or a chat app with "code execution" turned on. |
 | can run commands but has no internet (common in sandboxes) | Links fail: the agent can't download the article. Files you upload still work. | Turn on internet access for the agent ([how, for each app](#turn-on-internet-access-for-your-agent)), or download the article yourself and upload it as a file. |
-| can't access your email | It builds the e-book but can't send it. | Connect Gmail to the agent (in Claude: Settings → Connectors → Gmail). Or take the file it made and send it yourself. |
-| sends from an address Amazon doesn't know | Gmail says "sent", but nothing shows up on your Kindle. Amazon quietly drops it. | Add that Gmail address to Amazon's approved list (Step 2 below). |
+| can't access your email | It builds the e-book but can't send it. | Connect your email (Gmail, Outlook…) to the agent through its connectors, plugins or MCP (in Claude: Settings → Connectors). Or take the file it made and send it yourself. |
+| sends from an address Amazon doesn't know | Your email says "sent", but nothing shows up on your Kindle. Amazon quietly drops it. | Add that email address to Amazon's approved list (Step 2 below). |
 
 The skill checks the first three by itself (`scripts/check_env.py`) and tells you what's missing. It can't check the fourth, so it reminds you about it the first time.
 
@@ -27,7 +27,7 @@ The skill checks the first three by itself (`scripts/check_env.py`) and tells yo
 
 Most AI apps that can run code do it on a separate computer in the cloud, and that computer is often cut off from the internet until you switch it on. Without internet, links won't work. Files and manga still do.
 
-You only need this for web links. Your Gmail connection is a separate setting, and these switches don't affect it.
+You only need this for web links. Your email connection is a separate setting, and these switches don't affect it.
 
 #### Claude app or claude.ai
 
@@ -93,9 +93,9 @@ Every Kindle has its own email address, something like `yourname_abc123@kindle.c
 2. Click **Preferences**, then **Personal Document Settings**.
 3. Under **Send-to-Kindle E-Mail Settings**, copy the address of your Kindle.
 
-### Step 2. Let your Gmail send to your Kindle
+### Step 2. Let your email send to your Kindle
 
-On the same page, under **Approved Personal Document E-mail List**, click **Add a new approved e-mail address** and type the Gmail address your agent will send from.
+On the same page, under **Approved Personal Document E-mail List**, click **Add a new approved e-mail address** and type the email address your agent will send from.
 
 Skip this and your Kindle will never receive anything.
 
@@ -126,7 +126,7 @@ The agent tells you what it sent and what failed. Books usually show up on your 
 
 ## When something goes wrong
 
-- **Nothing shows up on the Kindle.** Check Step 2 first. Also look in your Gmail inbox: Amazon sometimes sends a "please verify this request" email, and the book won't be delivered until you click the link.
+- **Nothing shows up on the Kindle.** Check Step 2 first. Also look in your email inbox: Amazon sometimes sends a "please verify this request" email, and the book won't be delivered until you click the link.
 - **"too short" or "failed" for a link.** The page is probably behind a paywall or login, or the site blocks automated readers. Save the page as PDF and send the file instead.
 - **A PDF looks tiny on the Kindle.** That's normal for PDFs. Ask the agent to "reflow" it, which turns the text into a normal e-book where you can change the font size. It doesn't work on scanned PDFs, since those are just pictures of pages.
 - **The file is too big.** The agent splits it into parts automatically. For one huge file you don't want split, upload it at [amazon.com/sendtokindle](https://www.amazon.com/sendtokindle) (up to 200 MB).
@@ -145,7 +145,7 @@ send-to-kindle/
   config.example        KINDLE_EMAIL=...
   scripts/
     check_env.py        preflight: tools, internet, Kindle address
-    url2epub.py         links → EPUB (Substack API → defuddle.md → r.jina.ai → markdown.new, then pandoc)
+    url2epub.py         links → EPUB (Substack API → defuddle.md → r.jina.ai → markdown.new; images resized to JPEG in parallel)
     file2epub.py        PDF/DOCX/MD/TXT/HTML/EPUB → Kindle-ready file
     manga2epub.py       CBZ/CBR/ZIP/folder → fixed-layout EPUB
     make_cover.py       1600×2560 cover from title + first image
@@ -153,12 +153,12 @@ send-to-kindle/
 tests/test_skill.py     end-to-end tests
 ```
 
-Requirements: Python 3.8+, `pandoc` 3+, `Pillow`. Optional: `pypdf` (split or reflow PDFs), `python-docx` and `ebooklib` (fallbacks when pandoc is missing), `unrar`/`7z`/`bsdtar` (CBR).
+Requirements: Python 3.8+ with `pillow ebooklib markdown beautifulsoup4 lxml`. Optional: `pypdf` (split or reflow PDFs), `python-docx` (DOCX), `pandoc` 2 or 3 (better DOCX/HTML conversion), `unrar`/`7z`/`bsdtar` (CBR).
 
 Run the tests:
 
 ```bash
-pip install pillow pypdf python-docx ebooklib
+pip install pillow ebooklib markdown beautifulsoup4 lxml pypdf python-docx
 python3 -m unittest discover -s tests -v            # OFFLINE=1 skips the internet tests
 EPUBCHECK_JAR=/path/to/epubcheck.jar python3 -m unittest discover -s tests   # also validate every EPUB
 ```

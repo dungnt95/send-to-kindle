@@ -53,20 +53,19 @@ def main():
     v = sys.version_info
     add("PASS" if v >= (3, 8) else "FAIL", "python", f"{v.major}.{v.minor}.{v.micro}")
 
+    core = [("PIL", "pillow"), ("ebooklib", "ebooklib"), ("markdown", "markdown"),
+            ("bs4", "beautifulsoup4"), ("lxml", "lxml")]
+    missing = [pkg for mod, pkg in core if not has_module(mod)]
+    add("FAIL" if missing else "PASS", "python-libs",
+        f"missing: pip install {' '.join(missing)}" if missing else "pillow ebooklib markdown beautifulsoup4 lxml")
+    for mod, pkg, use in [("pypdf", "pypdf", "split big PDFs / PDF text"),
+                          ("docx", "python-docx", "DOCX without pandoc")]:
+        add("PASS" if has_module(mod) else "WARN", pkg, "ok" if has_module(mod) else f"missing: {use} (pip install {pkg})")
     if shutil.which("pandoc"):
         out = subprocess.run(["pandoc", "--version"], capture_output=True, text=True).stdout
-        ver = re.search(r"pandoc\S*\s+(\d+)\.(\d+)", out)
-        ok = ver and int(ver.group(1)) >= 3
-        add("PASS" if ok else "FAIL", "pandoc", out.splitlines()[0] + ("" if ok else " (need >= 3.0)"))
+        add("PASS", "pandoc", out.splitlines()[0] + " (optional: better DOCX/HTML conversion)")
     else:
-        add("FAIL", "pandoc", "not installed: needed for web links (apt-get install pandoc / brew install pandoc)")
-
-    add("PASS" if has_module("PIL") else "WARN", "Pillow",
-        "ok" if has_module("PIL") else "missing: no covers, no manga (pip install pillow)")
-    for mod, pkg, use in [("pypdf", "pypdf", "split big PDFs / PDF text"),
-                          ("docx", "python-docx", "DOCX without pandoc"),
-                          ("ebooklib", "ebooklib", "EPUB without pandoc")]:
-        add("PASS" if has_module(mod) else "WARN", pkg, "ok" if has_module(mod) else f"missing: {use} (pip install {pkg})")
+        add("PASS", "pandoc", "not installed (optional; not needed)")
     rar = next((t for t in ("unrar", "7z", "bsdtar") if shutil.which(t)), None)
     add("PASS" if rar else "WARN", "cbr-extractor", rar or "missing: .cbr manga needs unrar, 7z or bsdtar")
 
