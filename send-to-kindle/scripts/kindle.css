@@ -1,0 +1,15 @@
+/* Minimal Kindle stylesheet: no background/foreground colors so sepia/dark modes render cleanly. */
+body { font-family: serif; line-height: 1.6; margin: 0 3%; }
+h1 { font-size: 1.5em; line-height: 1.25; margin: 0 0 0.3em 0; }
+h2 { font-size: 1.25em; margin: 1.2em 0 0.4em 0; }
+h3 { font-size: 1.1em; margin: 1em 0 0.3em 0; }
+p { margin: 0 0 0.8em 0; text-align: justify; }
+p.meta { font-size: 0.85em; font-style: italic; text-align: left; margin-bottom: 1.2em; }
+blockquote { margin: 0.8em 1.2em; padding-left: 0.8em; border-left: 3px solid #999; font-style: italic; }
+img { max-width: 100%; height: auto; }
+figure { margin: 1em 0; text-align: center; }
+figcaption { font-size: 0.85em; font-style: italic; }
+hr { border: 0; border-top: 1px solid #999; margin: 1.2em 0; }
+a { color: inherit; }
+code, pre { font-family: monospace; font-size: 0.9em; }
+pre { white-space: pre-wrap; }
