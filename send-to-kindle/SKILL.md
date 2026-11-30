@@ -26,8 +26,14 @@ workaround: tell the user exactly what is missing, using the messages below.
    - `FAIL pandoc` → install it (`apt-get install -y pandoc`, `brew install pandoc`) if you
      are allowed to, otherwise ask the user.
    - `FAIL internet` → web links cannot be fetched. Tell the user the sandbox has no
-     internet access, and that they need to allow network access for this agent (or
-     upload the article as a file instead). Files and manga still work offline.
+     internet access, and point them to the steps for their app in the README section
+     "Turn on internet access for your agent" (Claude app: Settings → Capabilities →
+     Allow network egress → All domains; Claude Code on the web: environment Network
+     access → Full; ChatGPT Work: Settings → Data controls → Work network access →
+     Allow public internet access; Codex: `network_access = true` under
+     `[sandbox_workspace_write]`; Gemini Tasks: Settings → Task settings → Network access
+     for remote computer). Or they can upload the article as a file. Files and manga
+     still work offline.
    - `WARN` lines only disable optional features (covers, CBR, PDF splitting); continue.
 3. **You have a Gmail tool that can send attachments** (e.g. a Gmail MCP/connector
    `send_message` with an `attachments` field). If there is no email tool, or it cannot
