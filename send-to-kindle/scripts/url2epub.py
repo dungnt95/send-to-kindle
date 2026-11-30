@@ -186,6 +186,8 @@ def to_markdown(art):
     body = kindle_images(body)
     body = re.sub(r"\[(!\[[^\]]*\]\([^)]*\))\]\([^)]*\)", r"\1", body)  # unwrap linked images
     body = re.sub(r"(?<!!)\[\s*\]\([^)]*\)", "", body)                  # empty links
+    # in-page links (footnotes like [1](#f1n)) point to anchors lost in conversion -> plain text
+    body = re.sub(r"(?<!!)\[([^\]]*)\]\(#[^)]*\)", r"\1", body)
     body = re.sub(r"\{[#.][^}\n]*\}", "", body)                          # leftover {.class} attrs
     # drop a leading H1 that repeats the title (defuddle/jina often include it)
     lines = body.lstrip().splitlines()
