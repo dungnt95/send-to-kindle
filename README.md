@@ -162,3 +162,7 @@ pip install pillow pypdf python-docx ebooklib
 python3 -m unittest discover -s tests -v            # OFFLINE=1 skips the internet tests
 EPUBCHECK_JAR=/path/to/epubcheck.jar python3 -m unittest discover -s tests   # also validate every EPUB
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
