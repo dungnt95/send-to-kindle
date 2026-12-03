@@ -424,5 +424,120 @@ class TestCheckEnv(Base):
         self.assertIn("pandoc", r.stdout)
 
 
+class TestKindleApi(Base):
+    """Offline tests of the direct Send-to-Kindle API route (no Amazon calls)."""
+
+    def setUp(self):
+        super().setUp()
+        import kindle_api
+        self.api = kindle_api
+        self.env = dict(os.environ, STK_AUTH=os.path.join(self.tmp, "auth", "stk.json"))
+        self.env.pop("STK_AUTH_JSON", None)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "kindle_api.py"), *args],
+                              capture_output=True, text=True, env=self.env, timeout=60)
+
+    def fake_info(self, fmt="PKCS8"):
+        try:
+            from cryptography.hazmat.primitives import serialization as S
+            from cryptography.hazmat.primitives.asymmetric import rsa
+        except ImportError:
+            self.skipTest("cryptography not installed")
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        f = S.PrivateFormat.PKCS8 if fmt == "PKCS8" else S.PrivateFormat.TraditionalOpenSSL
+        pem = key.private_bytes(S.Encoding.PEM, f, S.NoEncryption()).decode()
+        return key, {"device_private_key": pem, "adp_token": "{enc:tok}{key:k}", "name": "Test"}
+
+    def test_signature_verifies_with_cryptography(self):
+        import base64
+        import hashlib
+        from cryptography.hazmat.primitives.asymmetric import padding
+        for fmt in ("PKCS8", "PKCS1"):
+            key, info = self.fake_info(fmt)
+            date = "2026-12-03T01:02:03Z"
+            hdr = self.api.adp_digest(info, "POST", "/import/upload-url", '{"a": 1}', date)
+            sig_b64, got_date = hdr.split(":", 1)
+            self.assertEqual(got_date, date)
+            expected = hashlib.sha256("\n".join(
+                ["POST", "/import/upload-url", date, '{"a": 1}', info["adp_token"]]).encode()).digest()
+            recovered = key.public_key().recover_data_from_signature(
+                base64.b64decode(sig_b64), padding.PKCS1v15(), None)
+            self.assertEqual(recovered, expected, fmt)
+
+    def test_signin_url_and_code(self):
+        url = self.api.signin_url("verifier123")
+        self.assertTrue(url.startswith("https://www.amazon.com/ap/signin?"))
+        self.assertIn("code_challenge_method=S256", url)
+        self.assertEqual(self.api.parse_code(
+            "https://www.amazon.com/gp/sendtokindle?openid.assoc_handle=amzn_device_na"
+            "&openid.oa2.authorization_code=ANTMabc&"), "ANTMabc")
+        with self.assertRaises(self.api.ApiError):
+            self.api.parse_code("https://www.amazon.com/gp/sendtokindle?foo=1")
+
+    def test_cli_status_and_login_step1(self):
+        r = self.cli("status")
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stdout.startswith("NOT_LOGGED_IN"), r.stdout)
+        r = self.cli("login")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("LOGIN_URL https://www.amazon.com/ap/signin?"))
+        pending = self.env["STK_AUTH"] + ".pending"
+        self.assertEqual(os.stat(pending).st_mode & 0o777, 0o600)
+        r = self.cli("login", "--redirect", "https://www.amazon.com/gp/sendtokindle?x=1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("authorization_code", r.stdout)
+        r = self.cli("send", __file__)
+        self.assertIn("FAIL send | not logged in", r.stdout)
+
+    def test_send_flow_with_mocked_http(self):
+        import json as _json
+        _, info = self.fake_info()
+        epub = os.path.join(self.tmp, "x.epub")
+        with zipfile.ZipFile(epub, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr("OEBPS/content.opf",
+                       '<package xmlns="http://www.idpf.org/2007/opf"><metadata '
+                       'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Bài viết</dc:title>'
+                       '<dc:creator>Tác giả</dc:creator></metadata></package>')
+        calls = []
+
+        def fake_open(req):
+            calls.append(req)
+            path = req.full_url
+            if path.endswith("/get-device-list"):
+                return _json.dumps({"statusCode": 0, "ownedDevices": [
+                    {"deviceSerialNumber": "S1", "deviceName": "Paperwhite", "deviceCapabilities": {}},
+                    {"deviceSerialNumber": "S2", "deviceName": "Phone", "deviceCapabilities": {}}]}).encode()
+            if path.endswith("/upload-url"):
+                return b'{"statusCode":0,"stkToken":"TOK","uploadUrl":"https://up.example/put","expiryTime":1}'
+            if path == "https://up.example/put":
+                self.assertEqual(req.get_method(), "PUT")
+                self.assertEqual(req.headers["Content-length"], str(os.path.getsize(epub)))
+                return b""
+            if path.endswith("/send-to-kindle"):
+                return b'{"statusCode":0,"sku":"SKU1"}'
+            raise AssertionError(path)
+
+        orig = self.api._open
+        self.api._open = fake_open
+        self.addCleanup(setattr, self.api, "_open", orig)
+        devs = self.api.get_devices(info)
+        self.assertEqual(self.api.pick_devices(devs, []), ["S1", "S2"])
+        self.assertEqual(self.api.pick_devices(devs, ["paperwhite"]), ["S1"])
+        with self.assertRaises(self.api.ApiError):
+            self.api.pick_devices(devs, ["Oasis"])
+        title, sku = self.api.send_one(info, epub, ["S1"], "", "", False)
+        self.assertEqual((title, sku), ("Bài viết", "SKU1"))
+        body = _json.loads(calls[-1].data)
+        self.assertEqual(body["stkToken"], "TOK")
+        self.assertEqual(body["targetDevices"], ["S1"])
+        self.assertEqual(body["documentMetadata"]["inputFormat"], "epub")
+        self.assertEqual(body["documentMetadata"]["author"], "Tác giả")
+        self.assertIn("X-adp-request-digest", calls[-1].headers)
+        with self.assertRaises(self.api.ApiError):
+            self.api.send_one(info, __file__, ["S1"], "", "", False)  # .py not accepted
+
+
 if __name__ == "__main__":
     unittest.main()

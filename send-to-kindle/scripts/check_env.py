@@ -11,7 +11,7 @@ Prints one line per check:
 and a final line: READY, READY_PARTIAL or NOT_READY.
 
 What it cannot check (the agent must check these itself, see SKILL.md):
-  - whether the agent has a Gmail tool that can send attachments
+  - whether the agent has an email tool that can send attachments (email route)
   - whether the sender address is on Amazon's Approved Personal Document E-mail List
 """
 import importlib
@@ -80,6 +80,15 @@ def main():
             level = "PASS" if ok else ("FAIL" if name == "internet" else "WARN")
             add(level, name, detail if not ok else "reachable")
 
+    # Direct Send-to-Kindle API route (preferred: no email tool needed).
+    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kindle_api.py"), "status", "--offline"],
+                       capture_output=True, text=True)
+    out = (r.stdout.strip().splitlines() or ["NOT_LOGGED_IN ?"])[0]
+    if out.startswith("LOGGED_IN"):
+        add("PASS", "kindle-api", "logged in: send with kindle_api.py (no email needed)")
+    else:
+        add("WARN", "kindle-api", "not logged in: run kindle_api.py login, or use the email route")
+
     cfg = os.path.join(os.path.dirname(HERE), "config")
     email = os.environ.get("KINDLE_EMAIL", "")
     if not email and os.path.exists(cfg):
@@ -88,7 +97,7 @@ def main():
     if re.fullmatch(r"[^@\s]+@(free\.)?kindle\.com", email or ""):
         add("PASS", "kindle-email", "configured")
     else:
-        add("WARN", "kindle-email", "not set: ask the user for their @kindle.com address")
+        add("WARN", "kindle-email", "not set: needed only for the email route")
 
     if "FAIL" in results:
         print("NOT_READY")

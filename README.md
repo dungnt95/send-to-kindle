@@ -1,6 +1,6 @@
 # Send to Kindle
 
-A skill for AI agents. You paste a link (or upload a file) and say "send this to my Kindle". The agent turns it into a clean e-book and emails it to your Kindle.
+A skill for AI agents. You paste a link (or upload a file) and say "send this to my Kindle". The agent turns it into a clean e-book and sends it to your Kindle, either straight through Amazon's Send to Kindle service (after you sign in once) or by email.
 
 It handles:
 
@@ -8,20 +8,20 @@ It handles:
 - Documents: PDF, Word (.docx), Markdown, plain text, HTML and EPUB.
 - Manga and comics as CBZ, CBR or ZIP files, or a folder of images. Pages are trimmed, turned grayscale for e-ink and read right-to-left by default.
 
-Every book gets a simple cover (title plus the article's first picture). Big files are split so each email stays under the attachment size limit. Vietnamese titles and text work fine.
+Every book gets a simple cover (title plus the article's first picture). Big files are split into parts (under 200 MB each when sent directly, under 20 MB by email). Vietnamese titles and text work fine.
 
 ## Before you start: will this work with my AI?
 
-This skill doesn't run inside a normal chat. Your AI agent needs four things. If any one is missing, it won't work.
+This skill doesn't run inside a normal chat. Your AI agent needs to run commands, and a way to deliver: either you sign in to Amazon once (no email needed), or it can send email for you.
 
 | Your agent... | What happens | What to do |
 |---|---|---|
 | is chat-only (it can talk but can't run programs or commands) | It can't build the e-book. It may try to paste the article into an email instead, and that's not what you want. | Use an agent that can run commands, such as Claude Code, or a chat app with "code execution" turned on. |
 | can run commands but has no internet (common in sandboxes) | Links fail: the agent can't download the article. Files you upload still work. | Turn on internet access for the agent ([how, for each app](#turn-on-internet-access-for-your-agent)), or download the article yourself and upload it as a file. |
-| can't access your email | It builds the e-book but can't send it. | Connect your email (Gmail, Outlook…) to the agent through its connectors, plugins or MCP (in Claude: Settings → Connectors). Or take the file it made and send it yourself. |
-| sends from an address Amazon doesn't know | Your email says "sent", but nothing shows up on your Kindle. Amazon quietly drops it. | Add that email address to Amazon's approved list (Step 2 below). |
+| has no Amazon sign-in and can't access your email | It builds the e-book but can't send it. | Sign in to Amazon once (Step 1, option A), or connect your email (Gmail, Outlook…) to the agent through its connectors, plugins or MCP (in Claude: Settings → Connectors). Or take the file it made and send it yourself. |
+| sends by email from an address Amazon doesn't know | Your email says "sent", but nothing shows up on your Kindle. Amazon quietly drops it. | Add that email address to Amazon's approved list (option B below). The direct route doesn't need this. |
 
-The skill checks the first three by itself (`scripts/check_env.py`) and tells you what's missing. It can't check the fourth, so it reminds you about it the first time.
+The skill checks most of this by itself (`scripts/check_env.py`) and tells you what's missing. It can't check Amazon's approved list, so on the email route it reminds you about it the first time.
 
 ### Turn on internet access for your agent
 
@@ -85,21 +85,27 @@ Look for a setting called "network access", "internet access" or "egress" near t
 
 ## Setup (about 5 minutes, one time)
 
-### Step 1. Find your Kindle's email address
+### Step 1. Choose how books get to your Kindle
 
-Every Kindle has its own email address, something like `yourname_abc123@kindle.com`.
+**Option A (recommended): sign in to Amazon once.** The agent sends files straight to Amazon's Send to Kindle service, the same one Amazon's desktop "Send to Kindle" app uses. It's faster, needs no email connection and no approved-sender list, and takes files up to 200 MB.
+
+You don't need to prepare anything. The first time you send something, the agent gives you an Amazon sign-in link. Sign in in your browser (the agent never sees your password). You end up on an amazon.com page that may look empty or show an error; copy the whole address from the address bar and paste it back to the agent. That's it.
+
+Good to know:
+
+- This uses an undocumented Amazon service. It works today, but Amazon could change it. If it stops working, the agent falls back to email (option B).
+- The sign-in appears in Amazon → Manage Your Content and Devices as a "Send to Kindle" app. Remove it there, or ask the agent to "log out of Kindle", to revoke it.
+- The agent stores a login key in `~/.config/send-to-kindle/stk_auth.json`. Anyone with that file can send documents to your Kindle, so keep it private. Cloud sandboxes that are wiped between sessions lose it, so you'd sign in again.
+- The agent needs to reach `amazon.com` hosts (`kd.amazon.com`, `api.amazon.com`, `firs-ta-g7g.amazon.com`). On "All domains" / "Full" network access this just works.
+
+**Option B: email.** Every Kindle has its own email address, something like `yourname_abc123@kindle.com`.
 
 1. Go to [amazon.com/myk](https://www.amazon.com/myk) (Manage Your Content and Devices).
 2. Click **Preferences**, then **Personal Document Settings**.
 3. Under **Send-to-Kindle E-Mail Settings**, copy the address of your Kindle.
+4. On the same page, under **Approved Personal Document E-mail List**, click **Add a new approved e-mail address** and type the email address your agent will send from. Skip this and your Kindle will never receive anything.
 
-### Step 2. Let your email send to your Kindle
-
-On the same page, under **Approved Personal Document E-mail List**, click **Add a new approved e-mail address** and type the email address your agent will send from.
-
-Skip this and your Kindle will never receive anything.
-
-### Step 3. Give the skill to your agent
+### Step 2. Give the skill to your agent
 
 Pick the one that matches what you use.
 
@@ -109,9 +115,9 @@ Pick the one that matches what you use.
 - In claude.ai or the Claude app, download this repository as a ZIP (green **Code** button → **Download ZIP**). Then zip only the `send-to-kindle` folder inside it and upload it under Settings → Capabilities → Skills. Code execution has to be on. Web links also need network access to be allowed there.
 - For another agent, give it this GitHub link and ask it to follow `send-to-kindle/SKILL.md`. It works if the agent can run Python and send email with attachments.
 
-### Step 4. Tell it your Kindle address
+### Step 3. First send
 
-The first time, the agent asks for your Kindle email and can save it. To save it yourself, copy `send-to-kindle/config.example` to `send-to-kindle/config` and put your address in it.
+With option A, the agent gives you the sign-in link the first time. With option B, the agent asks for your Kindle email and can save it. To save it yourself, copy `send-to-kindle/config.example` to `send-to-kindle/config` and put your address in it.
 
 ## How to use it
 
@@ -126,16 +132,18 @@ The agent tells you what it sent and what failed. Books usually show up on your 
 
 ## When something goes wrong
 
-- **Nothing shows up on the Kindle.** Check Step 2 first. Also look in your email inbox: Amazon sometimes sends a "please verify this request" email, and the book won't be delivered until you click the link.
+- **"HTTP 401/403" on the direct route.** The Amazon sign-in expired or was removed. Ask the agent to log out of Kindle and sign in again.
+- **Nothing shows up on the Kindle (email).** Check the approved list in option B first. Also look in your email inbox: Amazon sometimes sends a "please verify this request" email, and the book won't be delivered until you click the link.
 - **"too short" or "failed" for a link.** The page is probably behind a paywall or login, or the site blocks automated readers. Save the page as PDF and send the file instead.
 - **A PDF looks tiny on the Kindle.** That's normal for PDFs. Ask the agent to "reflow" it, which turns the text into a normal e-book where you can change the font size. It doesn't work on scanned PDFs, since those are just pictures of pages.
-- **The file is too big.** The agent splits it into parts automatically. For one huge file you don't want split, upload it at [amazon.com/sendtokindle](https://www.amazon.com/sendtokindle) (up to 200 MB).
+- **The file is too big.** The agent splits it into parts automatically. The direct route takes up to 200 MB per file, email about 20 MB.
 
 ## Privacy
 
 - To read a web article, the link is sent to free reader services ([defuddle.md](https://defuddle.md), [r.jina.ai](https://jina.ai/reader), [markdown.new](https://markdown.new)). Substack links skip them and go straight to Substack. Don't use this for private or company-internal links.
-- Files and manga are converted on the agent's own machine. They're only sent to your Kindle address.
+- Files and manga are converted on the agent's own machine. They're only sent to your Kindle (through Amazon's Send to Kindle service, or your Kindle address).
 - The agent sends email only to your Kindle address. It doesn't read your other email.
+- The direct route's login key stays on the agent's machine and is only sent to Amazon.
 
 ## For developers
 
@@ -144,7 +152,8 @@ send-to-kindle/
   SKILL.md              instructions the agent follows
   config.example        KINDLE_EMAIL=...
   scripts/
-    check_env.py        preflight: tools, internet, Kindle address
+    check_env.py        preflight: tools, internet, delivery route
+    kindle_api.py       direct Send-to-Kindle API: login, devices, send (stdlib only; protocol from MIT-licensed stkclient)
     url2epub.py         links → EPUB (Substack API → defuddle.md → r.jina.ai → markdown.new; images resized to JPEG in parallel)
     file2epub.py        PDF/DOCX/MD/TXT/HTML/EPUB → Kindle-ready file
     manga2epub.py       CBZ/CBR/ZIP/folder → fixed-layout EPUB

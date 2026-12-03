@@ -1,2 +1,4 @@
 send-to-kindle/config
 __pycache__/
+stk_auth.json
+stk_auth.json.pending
