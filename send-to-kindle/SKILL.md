@@ -56,15 +56,25 @@ workaround: tell the user exactly what is missing, using the messages below.
 
 ### 1. Pick the delivery route
 
-Run `python3 -I scripts/kindle_api.py status --offline`.
+Check whether this agent already has a saved Amazon sign-in:
 
-- `LOGGED_IN …` → **use the API route** (step 3A). No Kindle address needed.
-- `NOT_LOGGED_IN …` → if this is the first time (no Kindle address configured either, or
-  no email tool), offer the one-time sign-in once: *"I can send straight to your Kindle
-  through Amazon's Send to Kindle service (faster, no email, files up to 200 MB). It needs
-  a one-time Amazon sign-in in your browser. Or I can use email. Which do you prefer?"*
-  If they choose sign-in, do the **API login** below. If they choose email, or already
-  use email, go on with the email route and don't ask again.
+```bash
+python3 -I scripts/kindle_api.py status --offline
+```
+
+It looks, in order, at the `STK_AUTH_JSON` env var, `$STK_AUTH`, **`stk_auth.json` in this
+skill folder** (next to this file), then `~/.config/send-to-kindle/stk_auth.json`.
+
+- `LOGGED_IN …` → **use the API route** (step 3A). Don't ask anything.
+- `NOT_LOGGED_IN …` and the user has already chosen email before (a Kindle address is
+  saved, see "Email route" below, and you have an email tool) → use the email route.
+- `NOT_LOGGED_IN …` otherwise → **ask the user to choose** before sending (convert the
+  files first so nothing is wasted):
+  *"To deliver, pick one: (1) send straight to your Kindle through Amazon's Send to Kindle
+  service: faster, no email, files up to 200 MB, needs a one-time Amazon sign-in in your
+  browser; or (2) send by email to your @kindle.com address (your sending address must be
+  on Amazon's approved list)."*
+  (1) → do the **API login** below. (2) → the email route.
 
 **API login (two steps, the user signs in themselves):**
 
@@ -76,13 +86,18 @@ Run `python3 -I scripts/kindle_api.py status --offline`.
 2. `python3 -I scripts/kindle_api.py login --redirect "<pasted URL>"` → prints
    `LOGGED_IN <name> | N devices` and one `DEVICE <serial> | <name>` line per Kindle.
 
-Never open the sign-in page or type the user's Amazon password yourself. The saved
-credential (`~/.config/send-to-kindle/stk_auth.json`, mode 600, or `$STK_AUTH`) lets this
-agent send documents to the user's Kindle: never print, upload or share it. The sign-in
-shows up under Amazon → Manage Your Content and Devices as a "Send to Kindle" app; the user
-can remove it there, or you run `kindle_api.py logout`. In a sandbox that is wiped between
-sessions the credential is lost; the user can set `STK_AUTH` to a persistent path, or put
-the file's JSON in an `STK_AUTH_JSON` secret.
+Never open the sign-in page or type the user's Amazon password yourself. Login saves the
+credential to `stk_auth.json` in this skill folder (mode 600, git-ignored; falls back to
+`~/.config/send-to-kindle/` if the skill folder is read-only), so later sessions find it
+without asking again. It lets this agent send documents to the user's Kindle: never print
+it in chat, upload, email or commit it. The sign-in shows up under Amazon → Manage Your
+Content and Devices as a "Send to Kindle" app; the user can remove it there, or you run
+`kindle_api.py logout`.
+
+If the agent runs in a sandbox that is wiped between sessions (a cloud session), tell the
+user once that the sign-in will be lost, and that to keep it they can copy the contents of
+the saved `stk_auth.json` into an environment variable named `STK_AUTH_JSON` in their
+agent's environment settings themselves (don't paste it in chat).
 
 **Email route: get the Kindle address.** In this order: an `@kindle.com` address the user wrote in the current request →
 the `config` file in this skill folder (`KINDLE_EMAIL=...`) → the `KINDLE_EMAIL` env var →

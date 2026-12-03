@@ -22,9 +22,12 @@ Output lines (one per item):
   OK <file> | <title> | sku <sku> | <seconds>s
   FAIL <file> | <reason>
 
-Credentials (a device private key + token for the user's Amazon account) are stored in
-$STK_AUTH, default ~/.config/send-to-kindle/stk_auth.json (mode 600). Alternatively the
-whole JSON can be given in the STK_AUTH_JSON environment variable.
+Credentials (a device private key + token for the user's Amazon account) are looked up in:
+  1. the STK_AUTH_JSON environment variable (the whole JSON),
+  2. $STK_AUTH (a file path),
+  3. stk_auth.json in the skill folder (next to SKILL.md; default place login writes to),
+  4. ~/.config/send-to-kindle/stk_auth.json (used when the skill folder is read-only).
+Files are written with mode 600 and are git-ignored.
 Max file size: 200 MB (the email route is limited to ~25 MB).
 """
 import argparse
@@ -64,8 +67,18 @@ class ApiError(Exception):
 
 # ---------------------------------------------------------------- credentials
 
+SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SKILL_AUTH = os.path.join(SKILL_DIR, "stk_auth.json")
+HOME_AUTH = os.path.expanduser("~/.config/send-to-kindle/stk_auth.json")
+
+
 def auth_path():
-    return os.path.expanduser(os.environ.get("STK_AUTH") or "~/.config/send-to-kindle/stk_auth.json")
+    """Where credentials are read from / written to."""
+    if os.environ.get("STK_AUTH"):
+        return os.path.expanduser(os.environ["STK_AUTH"])
+    if os.path.exists(SKILL_AUTH) or (os.access(SKILL_DIR, os.W_OK) and not os.path.exists(HOME_AUTH)):
+        return SKILL_AUTH
+    return HOME_AUTH
 
 
 def pending_path():
