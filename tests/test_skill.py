@@ -209,17 +209,32 @@ class TestUrlOffline(Base):
     def test_build_epub_offline(self):
         import url2epub as u
         out = os.path.join(self.tmp, "x.epub")
-        art = {"title": "Tiêu đề thử", "author": "A", "date": "2025-01-01", "fmt": "markdown",
+        art = {"title": "Tiêu đề thử", "author": "Tác giả A", "date": "2025-01-01", "fmt": "markdown",
                "body": "Đoạn văn. " * 200}
         html, imgs = u.article_to_html(art, "https://e.com/p")
-        self.assertTrue(u.build_epub([("https://e.com/p", art, html, imgs)], art["title"], "A", out))
+        self.assertTrue(u.build_epub([("https://e.com/p", art, html, imgs)], art["title"], "Tác giả A", out))
         self.assertValidEpub(out)
         self.assertKindleClean(out)
         self.assertIn("cover", " ".join(epub_files(out)[0]))
-        self.assertEqual(body_text(out).count("<h1"), 1)
+        body = body_text(out)
+        self.assertEqual(body.count("<h1"), 0)  # title & author already on cover
+        self.assertNotIn("Tác giả A", body)
+        self.assertIn('href="https://e.com/p"', body)
         opf = read_member(out, r"\.opf$")
         first = re.search(r'<itemref idref="([^"]+)"', opf).group(1)
         self.assertNotEqual(first, "nav")  # book opens on the article, not the TOC
+
+        # Without cover or in a bundle, chapter keeps title and author
+        out_nc = os.path.join(self.tmp, "nocover.epub")
+        self.assertTrue(u.build_epub([("https://e.com/p", art, html, imgs)], art["title"], "Tác giả A", out_nc, no_cover=True))
+        self.assertEqual(body_text(out_nc).count("<h1"), 1)
+        self.assertIn("Tác giả A", body_text(out_nc))
+
+        out_bundle = os.path.join(self.tmp, "bundle.epub")
+        self.assertTrue(u.build_epub([("https://e.com/p", art, html, imgs), ("https://e.com/p2", art, html, imgs)],
+                                     "Digest", "", out_bundle))
+        self.assertEqual(body_text(out_bundle).count("<h1"), 2)
+        self.assertIn("Tác giả A", body_text(out_bundle))
 
 
 @unittest.skipIf(OFFLINE, "OFFLINE=1")

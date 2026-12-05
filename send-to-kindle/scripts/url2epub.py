@@ -337,6 +337,7 @@ def build_epub(chapters_data, title, author, out_file, cover_img_bytes=None, cov
         url_to_epub_path[u] = fname
 
     # Generate cover
+    has_cover = False
     if not no_cover:
         try:
             sys.path.insert(0, HERE)
@@ -355,12 +356,14 @@ def build_epub(chapters_data, title, author, out_file, cover_img_bytes=None, cov
                 cover_path = make_cover(title, cover_sub, cover_src, os.path.join(tmp, "cover.jpg"))
                 with open(cover_path, "rb") as f:
                     book.set_cover("cover.jpg", f.read())
+                has_cover = True
         except Exception as e:  # noqa: BLE001
             print(f"WARN cover skipped: {e}", file=sys.stderr)
 
     # Build chapters
     epub_chapters = []
     toc_links = []
+    show_header = len(chapters_data) > 1 or not has_cover
     for idx, (url, art, inner_html, _) in enumerate(chapters_data, 1):
         soup = BeautifulSoup(inner_html, "lxml")
         for img in soup.find_all("img"):
@@ -371,13 +374,17 @@ def build_epub(chapters_data, title, author, out_file, cover_img_bytes=None, cov
                 img.decompose()
         cleaned_body = soup.body.decode_contents() if soup.body else str(soup)
 
-        meta = " · ".join(x for x in (art.get("author"), art.get("date")) if x)
         link = f'<a href="{html_lib.escape(url)}">{html_lib.escape(urlparse(url).netloc)}</a>'
-        meta_html = f'<p class="meta">{html_lib.escape(meta) + " · " if meta else ""}{link}</p>'
+        if show_header:
+            meta = " · ".join(x for x in (art.get("author"), art.get("date")) if x)
+            meta_html = f'<p class="meta">{html_lib.escape(meta) + " · " if meta else ""}{link}</p>'
+            header_html = f"<h1>{html_lib.escape(art['title'])}</h1>\n{meta_html}"
+        else:
+            header_html = f'<p class="meta">{link}</p>'
 
         ch_file = f"ch_{idx:03d}.xhtml"
         ch = epub.EpubHtml(title=art["title"], file_name=ch_file, lang=lang)
-        ch.content = f"<h1>{html_lib.escape(art['title'])}</h1>\n{meta_html}\n{cleaned_body}"
+        ch.content = f"{header_html}\n{cleaned_body}"
         ch.add_item(nav_css)
         book.add_item(ch)
         epub_chapters.append(ch)
