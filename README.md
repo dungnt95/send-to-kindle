@@ -96,6 +96,7 @@ Good to know:
 - This uses an undocumented Amazon service. It works today, but Amazon could change it. If it stops working, the agent falls back to email (option B).
 - The sign-in appears in Amazon → Manage Your Content and Devices as a "Send to Kindle" app. Remove it there, or ask the agent to "log out of Kindle", to revoke it.
 - The agent stores a login key in `stk_auth.json` inside the skill folder (or `~/.config/send-to-kindle/` if that folder is read-only), so it only asks you to sign in once. Anyone with that file can send documents to your Kindle, so keep it private (it's git-ignored). Cloud sandboxes that are wiped between sessions lose it: to keep it, put the file's contents in an environment variable `STK_AUTH_JSON` in your agent's environment settings.
+- **Using across multiple machines or agents:** Sign in once and reuse the same `stk_auth.json` (or set `STK_AUTH_JSON`). Because the script uses a fixed virtual device serial (following `stkclient`), running `login` again on another machine with the same Amazon account can invalidate the previous token (`HTTP 403`). Different users cloning this repo don't affect each other.
 - The agent needs to reach `amazon.com` hosts (`kd.amazon.com`, `api.amazon.com`, `firs-ta-g7g.amazon.com`). On "All domains" / "Full" network access this just works.
 
 **Option B: email.** Every Kindle has its own email address, something like `yourname_abc123@kindle.com`.
